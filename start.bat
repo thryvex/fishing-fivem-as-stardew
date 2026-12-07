@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-python "srcot.py" %*
+python "src\bot.py" %*
 if errorlevel 1 pause
