@@ -1,0 +1,8 @@
+video for learning/
+frames/
+tools/video_states.json
+__pycache__/
+build/
+dist/
+release/
+*.spec

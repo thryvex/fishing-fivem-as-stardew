@@ -1,0 +1,46 @@
+{
+  "capture": {
+    "left": 1290,
+    "top": 340,
+    "width": 160,
+    "height": 400
+  },
+  "track": {
+    "x0": 1330,
+    "x1": 1398,
+    "y0": 362,
+    "y1": 702
+  },
+  "frame_height": 122,
+  "edge_cols": [
+    [
+      1340,
+      1348
+    ],
+    [
+      1376,
+      1388
+    ]
+  ],
+  "progress": {
+    "x0": 1410,
+    "x1": 1418
+  },
+  "space_btn": {
+    "x": 1373,
+    "y": 722
+  },
+  "fish_min_channel": 85,
+  "hotkey_toggle": "f8",
+  "hotkey_quit": "f9",
+  "hold_key": "space",
+  "fps": 60,
+  "lost_timeout_s": 60,
+  "controller": {
+    "kd": 0.16,
+    "lag_s": 0.07,
+    "deadband": 4.0,
+    "bias": 0.0
+  },
+  "require_window_title": ""
+}
