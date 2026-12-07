@@ -1,8 +1,8 @@
 """FiveM Stardew-style fishing bot with an always-on-top control window.
 
-Run:   python bot.py
+Run:   python src/bot.py   (or double-click start.bat)
 Keys:  F8 = start/stop, F9 = quit (both global, work while the game has focus)
-Test:  python bot.py --video "video for learning/<clip>.mkv"   (no keys are sent)
+Test:  python src/bot.py --video "media/<clip>.mkv"   (no keys are sent)
 """
 from __future__ import annotations
 

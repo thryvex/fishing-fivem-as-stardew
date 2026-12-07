@@ -1,7 +1,7 @@
 """Offline simulator: tunes the controller against a model of the mini-game."""
 import json, os, random, sys
 import numpy as np
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from controller import Controller
 
 TOP, BOT, H = 362.0, 702.0, 122.0
