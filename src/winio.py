@@ -160,22 +160,64 @@ class KeyHolder:
 
 
 # ---- global hotkeys by polling ----
-VK = {"f1": 0x70, "f2": 0x71, "f3": 0x72, "f4": 0x73, "f5": 0x74, "f6": 0x75,
-      "f7": 0x76, "f8": 0x77, "f9": 0x78, "f10": 0x79, "f11": 0x7A, "f12": 0x7B}
+# Keys that may be bound as hotkeys (modifiers, SPACE and mouse are left to the game).
+VK = {"f%d" % i: 0x6F + i for i in range(1, 25)}
+VK.update({chr(c).lower(): c for c in range(ord("A"), ord("Z") + 1)})
+VK.update({str(d): 0x30 + d for d in range(10)})
+VK.update({"num%d" % d: 0x60 + d for d in range(10)})
+VK.update({
+    "num*": 0x6A, "num+": 0x6B, "num-": 0x6D, "num.": 0x6E, "num/": 0x6F,
+    "insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+    "tab": 0x09, "backspace": 0x08, "enter": 0x0D, "capslock": 0x14,
+    "pause": 0x13, "scrolllock": 0x91,
+    ";": 0xBA, "=": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF, "`": 0xC0,
+    "[": 0xDB, "]": 0xDD, "'": 0xDE,
+})
+VK_ESCAPE = 0x1B
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.GetAsyncKeyState.restype = ctypes.c_short
 
 
+def _is_down(vk: int) -> bool:
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
 class Hotkey:
     def __init__(self, name: str):
-        self.vk = VK[name.lower()]
-        self._was = False
+        self.name = name.lower()
+        self.vk = VK[self.name]
+        # a key that is already down (e.g. just bound) must be released first
+        self._was = _is_down(self.vk)
 
     def pressed(self) -> bool:
-        now = bool(user32.GetAsyncKeyState(self.vk) & 0x8000)
+        now = _is_down(self.vk)
         fired = now and not self._was
         self._was = now
         return fired
+
+
+class KeyCapture:
+    """Waits for the next newly pressed bindable key; Esc cancels."""
+
+    def __init__(self):
+        self._held = self._down()
+
+    @staticmethod
+    def _down() -> set:
+        keys = {name for name, vk in VK.items() if _is_down(vk)}
+        if _is_down(VK_ESCAPE):
+            keys.add("esc")
+        return keys
+
+    def poll(self):
+        """Returns a key name, "esc", or None while nothing new is pressed."""
+        down = self._down()
+        new = down - self._held
+        self._held = down
+        if "esc" in new:
+            return "esc"
+        return sorted(new)[0] if new else None
 
 
 def foreground_title() -> str:
@@ -186,14 +228,20 @@ def foreground_title() -> str:
     return buf.value
 
 
-def make_noactivate(hwnd: int):
-    """Clicking the overlay must not steal focus from the game."""
+def make_noactivate(hwnd: int, taskbar: bool = False):
+    """Clicking the window must not steal focus from the game.
+
+    taskbar=True keeps a taskbar button (needed to restore after minimising).
+    """
     GWL_EXSTYLE = -20
     WS_EX_NOACTIVATE = 0x08000000
     WS_EX_TOOLWINDOW = 0x00000080
+    WS_EX_APPWINDOW = 0x00040000
     user32.GetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int]
     user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
     user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
     user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
-    style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
-    user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+    style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE
+    if taskbar:
+        style = (style | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW
+    user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style)

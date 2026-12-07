@@ -9,7 +9,8 @@ Double-click `start.bat`, or:
     python src/bot.py --no-keys  # watch only, never presses keys
     python src/bot.py --video "media/<clip>.mkv" --video-start 22   # replay a clip (needs opencv)
 
-- F8 start/stop, F9 quit (global hotkeys). The overlay stays on top and never takes focus.
+- F8 start/stop, F9 quit by default; rebind them and toggle always-on-top in the settings window (gear icon),
+  saved to config.json. The hotkeys are global and keep working while the window is minimised. 
 - Game must be Borderless/Windowed fullscreen at 1920x1080.
 - If the game runs as admin, start the bot from an admin terminal too.
 

@@ -1,7 +1,7 @@
 """FiveM Stardew-style fishing bot with an always-on-top control window.
 
 Run:   python src/bot.py   (or double-click start.bat)
-Keys:  F8 = start/stop, F9 = quit (both global, work while the game has focus)
+Keys:  F8 = start/stop, F9 = quit by default; rebind them in the window (global hotkeys)
 Test:  python src/bot.py --video "media/<clip>.mkv"   (no keys are sent)
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from controller import Controller
-from vision import Vision, load_config
+from vision import Vision, load_config, save_config
 import winio
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -58,9 +58,10 @@ class VideoSource:
 
 class Worker(threading.Thread):
     def __init__(self, cfg: dict, video: str | None = None, send_keys: bool = True,
-                 video_start: float = 0.0):
+                 video_start: float = 0.0, config_path: str | None = None):
         super().__init__(daemon=True)
         self.cfg = cfg
+        self.config_path = config_path
         self.vision = Vision(cfg)
         cc = cfg["controller"]
         self.ctrl = Controller(kd=cc["kd"], lag_s=cc["lag_s"], hold_on=cc["deadband"],
@@ -73,8 +74,15 @@ class Worker(threading.Thread):
             c = cfg["capture"]
             self.src = winio.ScreenCapture(c["left"], c["top"], c["width"], c["height"])
         self.origin = self.src.origin
-        self.hk_toggle = winio.Hotkey(cfg["hotkey_toggle"])
-        self.hk_quit = winio.Hotkey(cfg["hotkey_quit"])
+        self.hotkeys = {}
+        for key, default in (("hotkey_toggle", "f8"), ("hotkey_quit", "f9")):
+            name = str(cfg.get(key, default)).lower()
+            if name not in winio.VK:
+                name = default
+            self.hotkeys[key] = winio.Hotkey(name)
+        self.capturing = None       # config key being rebound, else None
+        self._capture = None
+        self._capture_until = 0.0
         self.running = False        # bot enabled
         self.quit = False
         self.require_title = cfg.get("require_window_title", "")
@@ -111,6 +119,51 @@ class Worker(threading.Thread):
     def stop_all(self):
         self.quit = True
 
+    # -- hotkey rebinding -----------------------------------------------------
+    def key_label(self, key: str) -> str:
+        return self.hotkeys[key].name.upper()
+
+    def begin_capture(self, key: str):
+        if self.capturing == key:  # second click cancels
+            self._end_capture("ยกเลิกการตั้งปุ่ม")
+            return
+        if self.running:
+            self.toggle()
+        self._capture = winio.KeyCapture()
+        self._capture_until = time.perf_counter() + 10.0
+        self.capturing = key
+        self.note = "กดปุ่มที่ต้องการ (Esc ยกเลิก)"
+
+    def _end_capture(self, note: str):
+        self.capturing = None
+        self.note = note
+
+    def _poll_capture(self, now: float):
+        key, capture = self.capturing, self._capture
+        if key is None:
+            return
+        name = capture.poll()
+        if name is None:
+            if now > self._capture_until:
+                self._end_capture("หมดเวลาตั้งปุ่ม")
+            return
+        if name == "esc":
+            self._end_capture("ยกเลิกการตั้งปุ่ม")
+            return
+        if any(k != key and hk.name == name for k, hk in self.hotkeys.items()):
+            self.note = "ปุ่ม %s ใช้อยู่แล้ว กดปุ่มอื่น" % name.upper()
+            return
+        if name == str(self.cfg.get("hold_key", "")).lower():
+            self.note = "ปุ่ม %s บอทใช้เล่นเกม กดปุ่มอื่น" % name.upper()
+            return
+        self.hotkeys[key] = winio.Hotkey(name)
+        self.cfg[key] = name
+        try:
+            save_config(self.cfg, self.config_path)
+            self._end_capture("ตั้งปุ่ม %s แล้ว" % name.upper())
+        except OSError:
+            self._end_capture("ตั้งปุ่มแล้ว แต่บันทึกลง config ไม่ได้")
+
     # -- main loop ----------------------------------------------------------
     def run(self):
         period = 1.0 / self.cfg.get("fps", 60)
@@ -119,11 +172,14 @@ class Worker(threading.Thread):
         try:
             while not self.quit:
                 t0 = time.perf_counter()
-                if self.hk_toggle.pressed():
-                    self.toggle()
-                if self.hk_quit.pressed():
-                    self.quit = True
-                    break
+                if self.capturing:
+                    self._poll_capture(t0)
+                else:
+                    if self.hotkeys["hotkey_toggle"].pressed():
+                        self.toggle()
+                    if self.hotkeys["hotkey_quit"].pressed():
+                        self.quit = True
+                        break
                 if self.running:
                     self._step(t0)
                 else:
@@ -205,7 +261,7 @@ class App:
         self.root = tk.Tk()
         r = self.root
         r.title("Fishing Bot")
-        r.attributes("-topmost", True)
+        r.attributes("-topmost", bool(self.w.cfg.get("always_on_top", True)))
         r.configure(bg="#10141c")
         r.geometry("+20+60")
         r.resizable(False, False)
@@ -216,7 +272,12 @@ class App:
         self.lbl_status = tk.Label(r, text="IDLE", font=("Segoe UI", 20, "bold"), fg="#7a7f8a",
                                    bg=bg, width=12)
         self.lbl_status.pack(pady=(10, 0))
-        self.lbl_note = tk.Label(r, text="กด F8 เพื่อเริ่ม", font=f, fg="#9aa5b8", bg=bg)
+        self.settings = None
+        self.bind_buttons = {}
+        tk.Button(r, text="\u2699", command=self.toggle_settings, font=("Segoe UI Symbol", 13),
+                  bg=bg, fg="#9aa5b8", activebackground="#252b38", activeforeground=fg,
+                  relief="flat", bd=0, cursor="hand2").place(relx=1.0, x=-6, y=4, anchor="ne")
+        self.lbl_note = tk.Label(r, text="", font=f, fg="#9aa5b8", bg=bg)
         self.lbl_note.pack()
 
         self.hold_canvas = tk.Canvas(r, width=260, height=26, bg=bg, highlightthickness=0)
@@ -239,11 +300,12 @@ class App:
 
         row = tk.Frame(r, bg=bg)
         row.pack(pady=10)
-        self.btn = tk.Button(row, text="เริ่ม / หยุด (F8)", command=self.w.toggle, width=16,
+        self.btn = tk.Button(row, text="", command=self.w.toggle, width=16,
                              bg="#2c6df0", fg="white", relief="flat", font=f)
         self.btn.pack(side="left", padx=4)
-        tk.Button(row, text="ออก (F9)", command=self.quit, width=9, bg="#3a2230", fg="white",
-                  relief="flat", font=f).pack(side="left", padx=4)
+        self.btn_quit = tk.Button(row, text="", command=self.quit, width=12, bg="#3a2230",
+                                  fg="white", relief="flat", font=f)
+        self.btn_quit.pack(side="left", padx=4)
 
         mode = "ส่งปุ่มจริง" if self.w.send_keys else "ทดสอบ (ไม่ส่งปุ่ม)"
         tk.Label(r, text=mode, font=("Segoe UI", 8), fg="#6b7486", bg=bg).pack(pady=(0, 8))
@@ -255,12 +317,72 @@ class App:
 
         r.update_idletasks()
         try:
-            winio.make_noactivate(int(r.frame()[2:], 16) if r.frame().startswith("0x") else r.winfo_id())
+            winio.make_noactivate(self._hwnd(r), taskbar=True)
+            r.withdraw()      # re-show so the taskbar picks up the new style
+            r.deiconify()
         except Exception:
             pass
         self.selftest = selftest
         self._t_start = time.time()
         self.tick()
+
+    @staticmethod
+    def _hwnd(win) -> int:
+        return int(win.frame(), 16)
+
+    # -- settings window ------------------------------------------------------
+    def toggle_settings(self):
+        if self.settings is not None:
+            self.close_settings()
+            return
+        bg, fg, f = "#10141c", "#dfe6f2", ("Segoe UI", 10)
+        r = self.root
+        s = tk.Toplevel(r)
+        self.settings = s
+        s.title("ตั้งค่า")
+        s.configure(bg=bg)
+        s.resizable(False, False)
+        s.transient(r)
+        s.attributes("-topmost", True)
+        s.geometry("+%d+%d" % (r.winfo_x() + r.winfo_width() + 8, r.winfo_y()))
+        s.protocol("WM_DELETE_WINDOW", self.close_settings)
+
+        tk.Label(s, text="ปุ่มลัด (คลิกแล้วกดปุ่มใหม่)", font=f, fg=fg, bg=bg).pack(padx=16, pady=(12, 4))
+        for key, title in (("hotkey_toggle", "เริ่ม/หยุด"), ("hotkey_quit", "ออก")):
+            b = tk.Button(s, width=22, bg="#252b38", fg=fg, relief="flat", font=f,
+                          command=lambda k=key: self.w.begin_capture(k))
+            b.pack(padx=16, pady=3)
+            self.bind_buttons[key] = (b, title)
+        self.lbl_settings_note = tk.Label(s, text=" ", font=("Segoe UI", 8), fg="#9aa5b8", bg=bg)
+        self.lbl_settings_note.pack()
+
+        self.var_top = tk.BooleanVar(value=bool(self.w.cfg.get("always_on_top", True)))
+        tk.Checkbutton(s, text="อยู่บนสุดเสมอ (Always on top)", variable=self.var_top,
+                       command=self.apply_topmost, font=f, fg=fg, bg=bg, selectcolor="#252b38",
+                       activebackground=bg, activeforeground=fg).pack(padx=16, pady=(6, 12))
+        s.update_idletasks()
+        try:
+            winio.make_noactivate(self._hwnd(s))
+        except Exception:
+            pass
+
+    def close_settings(self):
+        if self.w.capturing:
+            self.w.begin_capture(self.w.capturing)  # same key again = cancel
+        if self.settings is not None:
+            self.settings.destroy()
+        self.settings = None
+        self.bind_buttons = {}
+
+    def apply_topmost(self):
+        on = bool(self.var_top.get())
+        self.root.attributes("-topmost", on)
+        self.w.cfg["always_on_top"] = on
+        try:
+            save_config(self.w.cfg, self.w.config_path)
+            self.w.note = "อยู่บนสุด: %s" % ("เปิด" if on else "ปิด")
+        except OSError:
+            self.w.note = "บันทึกลง config ไม่ได้"
 
     def tick(self):
         w = self.w
@@ -269,7 +391,15 @@ class App:
             return
         s = w.status
         self.lbl_status.config(text=s, fg=self.COLORS.get(s, "#dfe6f2"))
-        self.lbl_note.config(text=w.note or " ")
+        self.lbl_note.config(text=w.note or "กด %s เพื่อเริ่ม" % w.key_label("hotkey_toggle"))
+        self.btn.config(text="เริ่ม / หยุด (%s)" % w.key_label("hotkey_toggle"))
+        self.btn_quit.config(text="ออก (%s)" % w.key_label("hotkey_quit"))
+        if self.settings is not None:
+            self.lbl_settings_note.config(text=w.note or " ")
+        for key, (b, title) in self.bind_buttons.items():
+            waiting = w.capturing == key
+            b.config(text="กดปุ่ม..." if waiting else "%s: %s" % (title, w.key_label(key)),
+                     bg="#8a6d1d" if waiting else "#252b38")
         self.hold_canvas.itemconfig(self.hold_rect, fill="#2c6df0" if w.hold else "#252b38")
         self.prog["value"] = w.progress * 100
         fy = "-" if w.fish_y is None else "%d" % w.fish_y
@@ -301,7 +431,8 @@ def main():
     args = ap.parse_args()
 
     cfg = load_config(args.config)
-    worker = Worker(cfg, video=args.video, send_keys=not args.no_keys, video_start=args.video_start)
+    worker = Worker(cfg, video=args.video, send_keys=not args.no_keys, video_start=args.video_start,
+                    config_path=args.config)
     if args.video or args.selftest:
         worker.toggle()  # start enabled in test modes
     worker.start()

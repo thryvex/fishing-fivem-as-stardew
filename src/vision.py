@@ -22,6 +22,14 @@ def load_config(path: str | None = None) -> dict:
         return json.load(f)
 
 
+def save_config(cfg: dict, path: str | None = None):
+    path = path or os.path.join(HERE, "config.json")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)  # never leaves a half-written config
+
+
 @dataclass
 class State:
     active: bool = False
