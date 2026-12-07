@@ -24,6 +24,8 @@ Double-click `start.bat`, or:
 | `src/config.json` | screen coordinates, hotkeys, controller gains |
 | `tools/simulate.py` | offline controller tuning |
 | `tools/build_exe.py` | builds `release/FishingBot.zip` |
-| `docs/FRIEND_README.txt` | user guide packed into the zip |
+| `tools/FRIEND_README.txt` | user guide packed into the zip |
 | `media/` | sample clips for development (not in git) |
-| `release/` | zip to send to friends (not in git) |
+
+Friends download the zip from the GitHub Releases page. `tools/build_exe.py` creates
+`release/` (plus `build/`, `dist/`) only when building; they are not in git.
